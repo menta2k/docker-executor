@@ -1,0 +1,46 @@
+# Example consumer pipeline: trigger docker-executor jobs from GitLab CI.
+#
+# Prerequisites in the consuming project:
+#   - A masked (and ideally protected) CI/CD variable holding the API key,
+#     e.g. DOCKER_EXECUTOR_API_KEY.
+#   - Network access from the runner to the docker-executor service.
+#
+# Pick ONE include form below (component / project / remote) — they are
+# equivalent. The component form requires the template repo to live on a GitLab
+# instance; the remote form works from anywhere (e.g. the raw GitHub file).
+
+stages:
+  - deploy
+  - notify
+
+include:
+  # Run a synchronous job (e.g. a DB migration) and fail the pipeline if it
+  # exits non-zero.
+  - remote: "https://raw.githubusercontent.com/menta2k/docker-executor/v0.1.1/templates/docker-executor.yml"
+    inputs:
+      job_name: migrate
+      stage: deploy
+      base_url: "https://docker-executor.internal:8080"
+      container: web
+      job: migrate
+      # api_key_variable defaults to DOCKER_EXECUTOR_API_KEY
+
+  # Fire an async job (e.g. a cache warm) — returns 202; result goes to the
+  # docker-executor notification channel.
+  - remote: "https://raw.githubusercontent.com/menta2k/docker-executor/v0.1.1/templates/docker-executor.yml"
+    inputs:
+      job_name: warm-cache
+      stage: notify
+      base_url: "https://docker-executor.internal:8080"
+      container: web
+      job: warm_cache
+
+# Component form (when hosted on / mirrored to GitLab):
+#
+# include:
+#   - component: $CI_SERVER_FQDN/menta2k/docker-executor/docker-executor@v0.1.1
+#     inputs:
+#       job_name: migrate
+#       base_url: https://docker-executor.internal:8080
+#       container: web
+#       job: migrate

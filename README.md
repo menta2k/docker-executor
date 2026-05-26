@@ -250,6 +250,75 @@ already running. Any `/v1` request returns `429` when the global rate limit
   15-second grace period, so a stuck job or unreachable notification target
   cannot block process exit.
 
+## Continuous integration
+
+GitHub Actions (`.github/workflows/`) test the code and publish multi-arch
+images to GHCR (see [Running the daemon](#running-the-daemon)).
+
+### Triggering jobs from GitLab CI
+
+A reusable GitLab template,
+[`templates/docker-executor.yml`](templates/docker-executor.yml), lets another
+project **trigger a registered job from its pipeline** — e.g. run a migration or
+cache-warm against a container after a deploy. It POSTs to
+`/v1/containers/{container}/jobs/{job}/run`, and for synchronous jobs prints the
+command output and fails the pipeline if the command exited non-zero. It is
+parameterised via [`spec: inputs:`][inputs].
+
+The API key is **not** an input: store it as a masked CI/CD variable and pass
+its *name* via `api_key_variable` (default `DOCKER_EXECUTOR_API_KEY`).
+
+```yaml
+# In the consuming project's .gitlab-ci.yml.
+# remote include works from anywhere (e.g. the raw GitHub file):
+stages: [deploy]
+
+include:
+  - remote: 'https://raw.githubusercontent.com/menta2k/docker-executor/v0.1.1/templates/docker-executor.yml'
+    inputs:
+      job_name: migrate
+      base_url: https://docker-executor.internal:8080
+      container: web
+      job: migrate
+```
+
+When the template repo lives on (or is mirrored to) a GitLab instance, use the
+CI/CD Component form instead:
+
+```yaml
+include:
+  - component: $CI_SERVER_FQDN/menta2k/docker-executor/docker-executor@v0.1.1
+    inputs:
+      base_url: https://docker-executor.internal:8080
+      container: web
+      job: migrate
+```
+
+| Input | Required | Default | Description |
+|-------|----------|---------|-------------|
+| `base_url` | yes | — | docker-executor base URL, e.g. `https://host:8080`. |
+| `container` | yes | — | Container reference (name, full ID, or ≥12-char prefix). |
+| `job` | yes | — | Registered job name to trigger. |
+| `api_key_variable` | no | `DOCKER_EXECUTOR_API_KEY` | Name of the CI/CD variable holding the key. |
+| `stage` | no | `deploy` | Stage for the generated job. |
+| `job_name` | no | `trigger-docker-executor` | Name of the generated job. |
+| `image` | no | `ghcr.io/menta2k/docker-executor/ci:latest` | Runner image. Default bundles curl + jq preinstalled; an override lacking them is auto-provisioned via apk (Alpine only). |
+| `request_timeout` | no | `60` | curl `--max-time` seconds. |
+| `fail_on_nonzero_exit` | no | `true` | Fail the pipeline on a non-zero sync exit code. |
+| `insecure` | no | `false` | `curl -k` (skip TLS verification). |
+
+The job runs in `ghcr.io/menta2k/docker-executor/ci` — a small Alpine image with
+**curl + jq preinstalled** ([`Dockerfile.ci`](Dockerfile.ci)), published
+alongside the daemon image by CI. This avoids any runtime package install; pin a
+version (e.g. `…/ci:v0.1.1`) via the `image` input for reproducibility.
+
+A full consumer example (sync + async jobs) is in
+[`examples/gitlab-ci.example.yml`](examples/gitlab-ci.example.yml). Sync jobs
+(`async: false`) return `200` with the result; async jobs return `202` and the
+result is delivered to docker-executor's notification channel.
+
+[inputs]: https://docs.gitlab.com/ci/inputs/
+
 ## Development
 
 ```bash

@@ -18,3 +18,9 @@ go.work.sum
 .DS_Store
 .idea/
 .vscode/
+
+# gitlab-ci-local local state
+.gitlab-ci-local/
+
+# Local gitlab-ci-local test harness (not the project CI)
+/.gitlab-ci.yml

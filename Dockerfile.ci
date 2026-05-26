@@ -1,0 +1,11 @@
+# Minimal helper image for CI jobs that trigger docker-executor jobs.
+# It ships curl + jq (and CA certificates for HTTPS) preinstalled, so the
+# GitLab template (templates/docker-executor.yml) needs no runtime package
+# install. Published to ghcr.io/menta2k/docker-executor/ci by
+# .github/workflows/docker.yml.
+FROM alpine:3.20
+
+RUN apk add --no-cache curl jq ca-certificates
+
+# No custom ENTRYPOINT: GitLab CI (and gitlab-ci-local) inject the job script
+# via the shell, and a custom entrypoint would interfere with that.

@@ -1,0 +1,143 @@
+# Reusable GitLab CI/CD template that TRIGGERS a job on a running
+# docker-executor service from your pipeline.
+#
+# It performs an authenticated POST to
+#   {base_url}/v1/containers/{container}/jobs/{job}/run
+# and, for synchronous jobs, surfaces the command output and fails the pipeline
+# job when the command exited non-zero. For async jobs (HTTP 202) it confirms
+# acceptance; the result is delivered to docker-executor's notification channel.
+#
+# The API key is never passed as an input. Instead, store it as a masked/
+# protected CI/CD variable and tell the template its NAME via `api_key_variable`
+# (default DOCKER_EXECUTOR_API_KEY); the job reads it from the environment.
+#
+# Reuse it (see the project README) as a CI/CD Component, a project include, or
+# a remote include:
+#
+#   include:
+#     - component: $CI_SERVER_FQDN/menta2k/docker-executor/docker-executor@v0.1.0
+#       inputs:
+#         base_url: https://docker-executor.internal:8080
+#         container: web
+#         job: migrate
+spec:
+  inputs:
+    base_url:
+      description: "Base URL of the docker-executor service, e.g. https://host:8080."
+    container:
+      description: "Container reference (name, full ID, or >=12-char ID prefix)."
+    job:
+      description: "Name of the registered job to trigger."
+    api_key_variable:
+      default: "DOCKER_EXECUTOR_API_KEY"
+      description: "Name of the CI/CD variable holding the API key (not the key itself)."
+    stage:
+      default: "deploy"
+      description: "Pipeline stage for the generated job."
+    job_name:
+      default: "trigger-docker-executor"
+      description: "Name of the generated CI job."
+    image:
+      default: "ghcr.io/menta2k/docker-executor/ci:latest"
+      description: "Image to run the trigger in. The default bundles curl + jq preinstalled. If you override it with an image that lacks them, the job tries to install them via apk (Alpine only)."
+    request_timeout:
+      type: number
+      default: 60
+      description: "curl --max-time in seconds."
+    fail_on_nonzero_exit:
+      type: boolean
+      default: true
+      description: "For sync jobs, fail the pipeline when the command exit code is non-zero."
+    insecure:
+      type: boolean
+      default: false
+      description: "Pass curl -k (skip TLS verification). Use only for trusted self-signed endpoints."
+---
+"$[[ inputs.job_name ]]":
+  stage: $[[ inputs.stage ]]
+  image: $[[ inputs.image ]]
+  variables:
+    DEX_BASE_URL: "$[[ inputs.base_url ]]"
+    DEX_CONTAINER: "$[[ inputs.container ]]"
+    DEX_JOB: "$[[ inputs.job ]]"
+    DEX_API_KEY_VAR: "$[[ inputs.api_key_variable ]]"
+    DEX_TIMEOUT: "$[[ inputs.request_timeout ]]"
+    DEX_FAIL_ON_NONZERO: "$[[ inputs.fail_on_nonzero_exit ]]"
+    DEX_INSECURE: "$[[ inputs.insecure ]]"
+  script:
+    - |
+      set -eu
+
+      # Ensure curl and jq are available; install only if missing.
+      if ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+        if command -v apk >/dev/null 2>&1; then
+          apk add --no-cache curl jq >/dev/null
+        else
+          echo "curl and jq are required; provide an image that includes them" >&2
+          exit 1
+        fi
+      fi
+
+      # Resolve the API key from the named CI/CD variable (the key itself is
+      # never an input, so it stays masked in the variable).
+      case "${DEX_API_KEY_VAR}" in
+        [A-Za-z_][A-Za-z0-9_]*) ;;
+        *) echo "invalid api_key_variable name: ${DEX_API_KEY_VAR}" >&2; exit 1 ;;
+      esac
+      eval "DEX_API_KEY=\"\${${DEX_API_KEY_VAR}:-}\""
+      if [ -z "${DEX_API_KEY}" ]; then
+        echo "API key variable '${DEX_API_KEY_VAR}' is empty or unset; set it as a masked CI/CD variable" >&2
+        exit 1
+      fi
+
+      CURL_OPTS="-sS --max-time ${DEX_TIMEOUT}"
+      [ "${DEX_INSECURE}" = "true" ] && CURL_OPTS="${CURL_OPTS} -k"
+
+      URL="${DEX_BASE_URL%/}/v1/containers/${DEX_CONTAINER}/jobs/${DEX_JOB}/run"
+      echo "Triggering job '${DEX_JOB}' on container '${DEX_CONTAINER}' via ${DEX_BASE_URL}"
+
+      # shellcheck disable=SC2086
+      HTTP_CODE=$(curl ${CURL_OPTS} -o response.json -w '%{http_code}' \
+        -X POST -H "X-API-Key: ${DEX_API_KEY}" "${URL}") || {
+        echo "request failed (network/TLS error)" >&2; exit 1; }
+
+      echo "HTTP ${HTTP_CODE}"
+
+      case "${HTTP_CODE}" in
+        200)
+          # Synchronous result: render the captured output UNESCAPED via jq -r
+          # (no raw JSON dump). stdout and stderr are printed as separate blocks
+          # because docker-executor captures them separately.
+          EXIT_CODE=$(jq -r '.data.exit_code // 0' response.json)
+          DURATION_MS=$(jq -r '((.data.duration_ns // 0) / 1000000) | floor' response.json)
+          echo "job '${DEX_JOB}' on '${DEX_CONTAINER}' exited ${EXIT_CODE} (${DURATION_MS}ms)"
+
+          if [ "$(jq -r '(.data.stdout // "") | length' response.json)" -gt 0 ]; then
+            echo "--- stdout ---"
+            jq -r '.data.stdout' response.json
+          fi
+          if [ "$(jq -r '(.data.stderr // "") | length' response.json)" -gt 0 ]; then
+            echo "--- stderr ---" >&2
+            jq -r '.data.stderr' response.json >&2
+          fi
+
+          if [ "${DEX_FAIL_ON_NONZERO}" = "true" ] && [ "${EXIT_CODE}" != "0" ]; then
+            echo "job command exited with code ${EXIT_CODE}" >&2
+            exit 1
+          fi
+          ;;
+        202)
+          jq -r '.data.message // "async job accepted; result will be sent to the notification channel"' response.json
+          ;;
+        *)
+          # Error envelope: show the decoded message, falling back to the body.
+          jq -r '.error // .' response.json 2>/dev/null || cat response.json
+          case "${HTTP_CODE}" in
+            401) echo "Unauthorized: check the API key in variable '${DEX_API_KEY_VAR}'." >&2 ;;
+            404) echo "Not found: container '${DEX_CONTAINER}' / job '${DEX_JOB}' is not registered." >&2 ;;
+            429) echo "Throttled: rate limit hit or async capacity saturated; retry later." >&2 ;;
+            *)   echo "Unexpected HTTP ${HTTP_CODE} from docker-executor." >&2 ;;
+          esac
+          exit 1
+          ;;
+      esac
