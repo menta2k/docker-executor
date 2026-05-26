@@ -1,0 +1,29 @@
+# Trigger-job definitions, included by the root .gitlab-ci.yml.
+# Include the published template once per job, varying `job_name` so the
+# generated job names don't collide.
+include:
+  # Synchronous job (e.g. a DB migration): fails the pipeline on non-zero exit.
+  - remote: "https://raw.githubusercontent.com/menta2k/docker-executor/v0.1.1/templates/docker-executor.yml"
+    inputs:
+      job_name: migrate
+      stage: deploy
+      base_url: "https://docker-executor.internal:8080"
+      container: web
+      job: migrate
+
+  # Async job (e.g. cache warm): returns 202; result goes to the notifier.
+  - remote: "https://raw.githubusercontent.com/menta2k/docker-executor/v0.1.1/templates/docker-executor.yml"
+    inputs:
+      job_name: warm-cache
+      stage: notify
+      base_url: "https://docker-executor.internal:8080"
+      container: web
+      job: warm_cache
+
+# When this repo lives on / is mirrored to GitLab, prefer the component form:
+#   - component: $CI_SERVER_FQDN/menta2k/docker-executor/docker-executor@v0.1.1
+#     inputs:
+#       job_name: migrate
+#       base_url: https://docker-executor.internal:8080
+#       container: web
+#       job: migrate

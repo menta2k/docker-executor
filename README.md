@@ -317,6 +317,11 @@ A full consumer example (sync + async jobs) is in
 (`async: false`) return `200` with the result; async jobs return `202` and the
 result is delivered to docker-executor's notification channel.
 
+To keep the root pipeline thin, define the jobs in a separate file and include
+it — `include` is recursive. See
+[`examples/split/`](examples/split/) (`.gitlab-ci.yml` → `ci/triggers.yml` →
+template).
+
 [inputs]: https://docs.gitlab.com/ci/inputs/
 
 ## Development

@@ -1,0 +1,15 @@
+# Example: keep the root pipeline thin and define the trigger jobs in a
+# separate file. Copy this layout to YOUR project root:
+#
+#   .gitlab-ci.yml     <- this file
+#   ci/triggers.yml    <- the job definitions (see ./ci/triggers.yml)
+#
+# `include` is recursive, so ci/triggers.yml can itself include the
+# docker-executor template. Local paths starting with "/" are relative to the
+# repository root.
+stages:
+  - deploy
+  - notify
+
+include:
+  - local: /ci/triggers.yml
