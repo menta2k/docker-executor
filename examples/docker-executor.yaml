@@ -1,0 +1,16 @@
+# docker-executor.yaml
+#
+# Place this file inside your container (default path: /docker-executor.yaml,
+# or override with the label com.docker.executor.config-path) and label the
+# container with com.docker.executor.enabled=true.
+#
+# docker-executor reads this file when the container starts, registers the jobs
+# below, and exposes them over its HTTP API.
+jobs:
+  - name: test_command_1
+    command: ls -al
+    async: false
+
+  - name: test_command_2
+    command: echo "test command 2"
+    async: true

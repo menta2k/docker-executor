@@ -1,0 +1,14 @@
+# Example of a container that opts in to docker-executor.
+#
+# Build & run:
+#   docker build -f examples/Dockerfile.target -t executor-target:demo examples
+#   docker run -d --name demo-target \
+#     --label com.docker.executor.enabled=true \
+#     executor-target:demo
+FROM alpine:3.20
+
+# Ship the job definitions at the default path.
+COPY docker-executor.yaml /docker-executor.yaml
+
+# Keep the container alive so its commands can be exec'd on demand.
+CMD ["sleep", "infinity"]

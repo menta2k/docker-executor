@@ -1,0 +1,38 @@
+# Demo stack: the docker-executor daemon plus one opted-in target container.
+#
+#   docker compose -f examples/docker-compose.yml up --build
+#
+# Then trigger a job:
+#   curl -H "X-API-Key: change-me-please-32-chars-min" \
+#        http://localhost:8080/v1/jobs
+services:
+  executor:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command:
+      - --listen=:8080
+      # Send async results somewhere; see shoutrrr URL formats. Optional.
+      # - --notification-url=slack://token@channel
+    environment:
+      # Supply the API key via the environment, never via --api-key (a CLI flag
+      # is visible in `docker inspect` and the host process list).
+      DOCKER_EXECUTOR_API_KEY: change-me-please-32-chars-min
+    ports:
+      # Bound to localhost: there is no TLS, so do not expose this directly.
+      # Front it with a TLS-terminating reverse proxy for remote access.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      # Docker socket access is root-equivalent. ":ro" does NOT restrict the
+      # daemon to read-only API calls (it performs exec, a write call); it only
+      # prevents replacing the socket file. Use a socket proxy to filter calls.
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+  target:
+    build:
+      context: .
+      dockerfile: Dockerfile.target
+    labels:
+      com.docker.executor.enabled: "true"
+    command: ["sleep", "infinity"]
